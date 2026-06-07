@@ -186,23 +186,6 @@ jobs:
             bin/rake db:create db:migrate
           fi
 
-      # Dump a *fresh* schema cache after migrations so the Core System Tests
-      # workers can load ~600 tables' column/pkey/index metadata from this
-      # local file instead of each introspecting it from Postgres on their
-      # first system spec (the `schema_cache.add` deadlock-workaround preload
-      # in spec/rails_helper.rb). With ~12 workers booting in the same window,
-      # that introspection is a synchronized pg_catalog-contention spike on the
-      # measured step's critical path. `db:migrate` only regenerates the dump
-      # in development (lib/tasks/db.rake), and `use_schema_cache_dump` is off
-      # under RAILS_ENV=test (config/application.rb), so the committed dump is
-      # stale — regenerate it here, outside the measured step (cost lands in
-      # job_sec, not step_sec). continue-on-error so a failed/absent dump just
-      # leaves the workers on the existing live-introspection path.
-      - name: Dump schema cache for system test workers
-        if: matrix.build_type == 'system' && matrix.target == 'core'
-        continue-on-error: true
-        run: bin/rake db:schema:cache:dump
-
       - name: Fetch turbo_rspec_runtime.log cache
         uses: actions/cache@v5
         id: test-runtime-cache

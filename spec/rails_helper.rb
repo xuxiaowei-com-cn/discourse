@@ -706,41 +706,6 @@ RSpec.configure do |config|
 
   config.before(:each, type: :system) do |example|
     if !system_tests_initialized
-      # `config.active_record.use_schema_cache_dump` is disabled outside
-      # development (config/application.rb), so the `schema_cache.add` preload
-      # below would otherwise fan out into thousands of pg_catalog
-      # introspection queries (columns/primary-keys/indexes for ~600 tables)
-      # on each worker's first system spec — a synchronized Postgres-contention
-      # spike across the ~12 workers booting in the same window. In CI the
-      # workflow dumps a *fresh* schema cache after migrations; load it
-      # directly into this worker's pool so the preload reads the metadata from
-      # that file instead of from Postgres. We bypass the global
-      # `use_schema_cache_dump = false` gate by handing the pre-loaded
-      # SchemaCache straight to the SchemaReflection constructor. Guarded on a
-      # matching schema version (and rescued) so a stale dump or any
-      # Rails-version API drift can only fall back to live introspection — it
-      # can never feed wrong column metadata into the suite.
-      begin
-        cache_path = Rails.root.join("db/schema_cache.yml").to_s
-
-        if ENV["CI"].present? && File.exist?(cache_path)
-          loaded_cache = ActiveRecord::ConnectionAdapters::SchemaCache._load_from(cache_path)
-          pool = ActiveRecord::Base.connection_pool
-
-          if loaded_cache &&
-               loaded_cache.schema_version == ActiveRecord::Base.connection.schema_version
-            pool.schema_reflection =
-              ActiveRecord::ConnectionAdapters::SchemaReflection.new(cache_path, loaded_cache)
-            # `pool.schema_cache` memoizes a BoundSchemaReflection around the
-            # previous reflection; drop it so the next access rebinds to the
-            # file-backed one we just installed.
-            pool.instance_variable_set(:@schema_cache, nil)
-          end
-        end
-      rescue StandardError
-        # Any incompatibility leaves the live-introspection preload in charge.
-      end
-
       # On Rails 7, we have seen instances of deadlocks between the lock in [ActiveRecord::ConnectionAdapters::AbstractAdapter](https://github.com/rails/rails/blob/9d1673853f13cd6f756315ac333b20d512db4d58/activerecord/lib/active_record/connection_adapters/abstract_adapter.rb#L86)
       # and the lock in [ActiveRecord::ModelSchema](https://github.com/rails/rails/blob/9d1673853f13cd6f756315ac333b20d512db4d58/activerecord/lib/active_record/model_schema.rb#L550).
       # To work around this problem, we are going to preload all the model schemas before running any system tests so that
