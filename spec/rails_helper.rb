@@ -391,7 +391,24 @@ RSpec.configure do |config|
 
     DiscoursePluginRegistry.reset! if ENV["LOAD_PLUGINS"] != "1"
     Discourse.current_user_provider = TestCurrentUserProvider
-    Discourse::Application.load_tasks
+
+    # `Discourse::Application.load_tasks` parses every core `.rake` file (~57 of
+    # them) to register Rake tasks. Only `spec/tasks/**` specs ever look a task
+    # up — nothing under `spec/system/**` does — yet this runs in *every*
+    # parallel worker's `before(:suite)`, i.e. simultaneously across all 12
+    # workers during the synchronized boot spike that gates the system step's
+    # critical path. Skip it when the worker is running system specs
+    # exclusively. The only load-time side effects in those `.rake` files
+    # (the `MultisiteTestHelpers`/`SeedHelper`/`NormalizedIndex` helpers, the
+    # `DatabaseTasks` prepend, the `assets:precompile`/`multisite:migrate`
+    # task tweaks) are confined to migration/asset tasks that system-test
+    # workers never invoke and are referenced nowhere outside their own task
+    # files, so deferring them changes no observable behaviour for system
+    # specs. Any non-system or mixed run loads tasks exactly as before.
+    files_to_run = RSpec.configuration.files_to_run
+    running_system_specs_only =
+      files_to_run.any? && files_to_run.all? { |path| path.include?("/spec/system/") }
+    Discourse::Application.load_tasks unless running_system_specs_only
 
     SystemThemesManager.clear_system_theme_user_history!
     ThemeField.delete_all
