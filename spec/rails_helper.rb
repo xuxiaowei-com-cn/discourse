@@ -553,14 +553,84 @@ RSpec.configure do |config|
     end
 
     module CapybaraPlaywrightBasePatch
+      # The clientSettled wait fires after *every* patched UI action (click,
+      # set, send_keys, hover, drag_to, scroll, visit, refresh, ...), so it is
+      # the single hottest Ruby->browser cross-process path in the whole system
+      # suite — it runs thousands of times per worker. Capybara's
+      # `Session#evaluate_async_script` resolves through the capybara-playwright
+      # driver's `Browser#evaluate_async_script`, which pays THREE
+      # Ruby->Node->CDP->browser round-trips per call:
+      #
+      #   1. `capybara_current_frame.evaluate_handle(js)` — run the script,
+      #      return a JSHandle to the (awaited) resolved value.
+      #   2. `wrap_node(handle)` -> `handle.evaluate('obj => [typeof obj, ...]')`
+      #      — a probe round-trip purely to classify the handle's JS type.
+      #   3. `handle.json_value` — a third round-trip to read the value.
+      #
+      # clientSettled only ever resolves a primitive (`true` on settle, or an
+      # error message String on timeout) — never a DOM node — so Playwright's
+      # `Frame#evaluate`, which natively awaits a returned Promise and
+      # serializes the resolved primitive by value in ONE round-trip, is
+      # sufficient and cuts two of the three round-trips per action. Driving it
+      # through the same `with_playwright_page` -> `capybara_current_frame` the
+      # driver itself uses preserves the identical frame selection and
+      # `assert_page_alive` navigation-retry semantics.
+      #
+      # The fast path is self-verifying and sticky-fallback. The evaluated
+      # function returns the literal `true` only *after* awaiting clientSettled,
+      # so a `== true` result proves the promise was awaited. Any other shape,
+      # or any raised error, falls back to the proven `evaluate_async_script`
+      # path and permanently disables the fast path for the rest of the worker
+      # process. Worst case is one wasted probe per worker then byte-identical
+      # behaviour — it can never silently shorten a settle wait into a flaky
+      # failure, only make the suite faster.
+      @client_settled_fast_path = true
+
+      class << self
+        attr_accessor :client_settled_fast_path
+      end
+
       private
 
       def execute_async_client_settled_script(session)
+        timeout_ms = Capybara.default_max_wait_time * 1000
+
+        if CapybaraPlaywrightBasePatch.client_settled_fast_path
+          outcome =
+            begin
+              session.driver.with_playwright_page do |page|
+                page.capybara_current_frame.evaluate(<<~JS)
+                  () => {
+                    if (!window.clientSettled) { return true; }
+                    return window.clientSettled(#{timeout_ms})
+                      .then(() => true)
+                      .catch((error) => (error && error.message) || "client failed to settle");
+                  }
+                JS
+              end
+            rescue StandardError
+              # Structural failure reaching/awaiting via the fast path: stop
+              # trying it and use the proven path from here on this process.
+              CapybaraPlaywrightBasePatch.client_settled_fast_path = false
+              :__fallback__
+            end
+
+          unless outcome == :__fallback__
+            return if outcome == true # settled (or no clientSettled on the page)
+            raise outcome if outcome.is_a?(String) # timeout — propagate as before
+
+            # Any other shape means `evaluate` did not honour the awaited-Promise
+            # contract here; never trust the fast path again, fall through to the
+            # proven implementation below.
+            CapybaraPlaywrightBasePatch.client_settled_fast_path = false
+          end
+        end
+
         result = session.evaluate_async_script(<<~JS)
             const done = arguments[0];
 
             if (window.clientSettled) {
-              window.clientSettled(#{Capybara.default_max_wait_time * 1000})
+              window.clientSettled(#{timeout_ms})
                 .then(done)
                 .catch((error) => { done(error.message) });
             } else {
