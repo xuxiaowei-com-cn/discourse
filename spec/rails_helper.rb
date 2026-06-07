@@ -630,31 +630,10 @@ RSpec.configure do |config|
 
       # `<discourse-assets>` is only present on Ember pages; `ember-application`
       # is added to the root element (`#main`) once Ember mounts.
-      #
-      # The original two-step form paid two Ruby->browser CDP round-trips on
-      # every Ember-page navigation: a `has_no_css?("discourse-assets")` probe
-      # (which, on the common Ember page, only ever confirms "yes, keep
-      # waiting") followed by the `#main.ember-application` boot assertion. On
-      # this IPC-bound, CPU-saturated CI runner each cross-process hop is the
-      # dominant per-action cost, so the redundant probe is pure latency.
-      #
-      # A single compound selector settles both cases in one round-trip:
-      #   - `#main.ember-application` matches once Ember mounts (Ember page), and
-      #   - `html:not(:has(discourse-assets))` matches immediately on a non-Ember
-      #     page (e.g. the JSON `/session/.../become` endpoint `sign_in` visits),
-      #     where `discourse-assets` is absent — so we never block the full wait
-      #     on those, exactly like the old early `return`.
-      # Behaviour is identical: on an Ember page `discourse-assets` is present in
-      # the server-rendered HTML from the first paint, so the `:not(:has(...))`
-      # branch stays false and we wait for the boot marker (and still raise on a
-      # genuine boot failure); on a non-Ember page the `:not(:has(...))` branch
-      # passes on the first poll.
       def wait_for_ember_boot
         session = @driver.send(:session)
-        session.assert_selector(
-          "#main.ember-application, html:not(:has(discourse-assets))",
-          visible: :all,
-        )
+        return if session.has_no_css?("discourse-assets", wait: 0, visible: :all)
+        session.assert_selector("#main.ember-application", visible: :all)
       end
     end
 
