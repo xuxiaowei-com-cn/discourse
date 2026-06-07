@@ -423,27 +423,6 @@ RSpec.configure do |config|
     Capybara.threadsafe = true
     Capybara.disable_animation = true
 
-    # The Capybara in-process Puma test server defaults to a `0:4` thread pool
-    # (see capybara/registrations/servers.rb). On every `visit`, the headless
-    # Chromium boots Ember by fetching the page HTML plus a burst of static
-    # JS/CSS chunks — up to ~6 concurrent HTTP/1.1 connections, the browser's
-    # per-host connection cap. Those chunk requests are served by
-    # `ActionDispatch::Static` (`config.public_file_server.enabled = true`) and
-    # never touch the shared transactional DB connection, so they parallelize
-    # freely — but with only 4 server threads (further whittled down whenever a
-    # MessageBus/presence long-poll request is occupying one), several of the
-    # browser's connections queue, stretching the page-load wait that the
-    # IPC-bound rspec worker blocks on while its core sits idle. Widen the pool
-    # to 8 so the whole concurrent asset burst is served in parallel on that
-    # otherwise-idle core, shrinking the per-visit Ember-boot wait every system
-    # spec pays. DB-touching API requests still serialize on the shared
-    # connection's lock (the `pool: 2` test config already proves the in-process
-    # server threads share one connection rather than checking out their own, so
-    # more threads cannot exhaust the pool), and 8 stays at/under the browser's
-    # own 6-connection ceiling plus headroom — so this only converts idle wait
-    # into parallel serving, never adds DB concurrency or changes behaviour.
-    Capybara.server = :puma, { Threads: "0:8" }
-
     # Click offsets is calculated from top left of element
     Capybara.w3c_click_offset = false
 
