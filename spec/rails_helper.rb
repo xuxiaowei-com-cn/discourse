@@ -732,24 +732,6 @@ RSpec.configure do |config|
       # so only the first test's timezone would be applied. Instead, we use CDP
       # to override the timezone per-test in the before(:each) hook below.
       colorScheme: example.metadata[:color_scheme],
-      # Emulate `prefers-reduced-motion: reduce` in the test browser. Discourse
-      # gates its motion behind this query: the `d-animation` mixin
-      # (common/foundation/mixins.scss) plus ~30 other rule blocks (modal,
-      # dialog, header, sidebar, compose, …) collapse animation/transition
-      # durations to `0s` under reduced motion, and the matching JS paths
-      # (header/user menus, animation-utils) skip their animated branch via
-      # `prefersReducedMotion()`. With transforms/positions reaching their final
-      # value instantly, Playwright's per-action actionability check — which
-      # blocks until an element holds a stable bounding box across two animation
-      # frames — stops waiting out every modal/menu/sidebar tween before a
-      # click, and `wait_for_animation` resolves on its first poll. Final
-      # DOM/visual states are unchanged (only the in-between motion is removed),
-      # so assertions are unaffected; this is the same first-class mode a
-      # reduced-motion user gets. Passed through the same cached driver as
-      # `colorScheme` above, it trims animation-wait wall-clock broadly across
-      # the IPC-bound suite and tightens variance (animation timing under CPU
-      # contention is a long-tail flakiness/latency source).
-      reducedMotion: "reduce",
     }
 
     if ENV["CAPYBARA_REMOTE_DRIVER_URL"].present?
