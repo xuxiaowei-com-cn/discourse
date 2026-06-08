@@ -640,6 +640,51 @@ RSpec.configure do |config|
     Capybara::Playwright::Node.prepend(CapybaraPlaywrightNodePatch)
     Capybara::Playwright::Browser.prepend(CapybaraPlaywrightBrowserPatch)
 
+    # capybara-playwright-driver resolves `evaluate_async_script` through
+    # `Frame#evaluate_handle` + `wrap_node`. For a non-node (primitive /
+    # plain-object) result that is THREE browser round-trips: the handle eval,
+    # then `wrap_node`'s `typeof`/`Array.isArray` probe, then a `json_value`
+    # serialize (see Capybara::Playwright::Browser#wrap_node). The system suite
+    # is IPC-bound — every Capybara action blocks the rspec thread on
+    # `wait_for_client_settled`, which is exactly an `evaluate_async_script`
+    # call — so those two extra cross-process hops are paid on the hottest path
+    # in the whole suite (plus the per-spec MessageBus catch-up and the
+    # clipboard reads). Every async-script caller in this repo — the
+    # clientSettled wait (#execute_async_client_settled_script), MessageBus
+    # catch-up (MessageBusTestSync#flush!) and PageObjects::CDP's clipboard
+    # read/write — resolves a JSON-serializable value (boolean / string /
+    # array-of-plain-objects / undefined), never a DOM node, so `Frame#evaluate`
+    # (return-by-value, ONE round-trip) yields the byte-identical result that
+    # `wrap_node` would have produced. Fall back to the proven
+    # evaluate_handle+wrap_node path on any Playwright::Error so a destroyed
+    # execution context — or any future node-returning caller — can only no-op,
+    # never regress.
+    module CapybaraPlaywrightByValueAsyncScript
+      def evaluate_async_script(script, *args)
+        assert_page_alive do
+          js = <<~JAVASCRIPT
+          function(_arguments){
+            let args = Array.prototype.slice.call(_arguments);
+            return new Promise((resolve, reject) => {
+              args.push(resolve);
+              (function(){ #{script} }).apply(this, args);
+            });
+          }
+          JAVASCRIPT
+
+          frame = @playwright_page.capybara_current_frame
+          arg = unwrap_node(args)
+
+          begin
+            frame.evaluate(js, arg:)
+          rescue ::Playwright::Error
+            wrap_node(frame.evaluate_handle(js, arg:))
+          end
+        end
+      end
+    end
+    Capybara::Playwright::Browser.prepend(CapybaraPlaywrightByValueAsyncScript)
+
     module PlaywrightErrorPatch
       def message
         msg = super
