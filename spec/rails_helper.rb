@@ -711,8 +711,30 @@ RSpec.configure do |config|
       # To work around this problem, we are going to preload all the model schemas before running any system tests so that
       # the lock in ActiveRecord::ModelSchema is not acquired at runtime. This is a temporary workaround while we report
       # the issue to the Rails.
-      ActiveRecord::Base.connection.data_sources.map do |table|
-        ActiveRecord::Base.connection.schema_cache.add(table)
+      #
+      # `schema_cache.add(table)` populates, per table,
+      # `data_source_exists? + primary_keys + columns + columns_hash + indexes`
+      # (see ActiveRecord 8.0's SchemaCache#add). Only the column/primary-key
+      # halves are needed here: the deadlock is between ModelSchema's lock
+      # (column/attribute schema) and AbstractAdapter's lock, so pre-populating
+      # columns keeps the runtime `Model.columns` path off that lock. The
+      # `indexes` half issues a heavy pg_index/pg_class/pg_attribute multi-join
+      # for every one of the ~hundreds of tables, and all 12 system-test workers
+      # fire the entire set into the *same* synchronized first-spec window —
+      # piling concurrent catalog scans onto Postgres exactly when contention on
+      # these locks is already highest. No system spec reads cached index
+      # metadata (any later `connection.indexes` call just lazily introspects,
+      # spread across the run and outside this deadlock window), so skipping the
+      # index preload removes roughly half the boot-window catalog queries with
+      # no behavioural change — shrinking both the per-worker boot cost and the
+      # synchronized contention spike that widens the run-to-run spread.
+      connection = ActiveRecord::Base.connection
+      schema_cache = connection.schema_cache
+      connection.data_sources.each do |table|
+        next unless schema_cache.data_source_exists?(table)
+        schema_cache.primary_keys(table)
+        schema_cache.columns(table)
+        schema_cache.columns_hash(table)
       end
 
       system_tests_initialized = true
