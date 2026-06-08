@@ -299,15 +299,6 @@ jobs:
         if: matrix.build_type == 'system' && matrix.target == 'core'
         env:
           CHECKOUT_TIMEOUT: 10
-          # Widen Capybara's Puma test-server thread pool from its 0:4 default
-          # to 0:8 (see spec/rails_helper.rb). Chromium opens up to 6
-          # concurrent connections per host on each example's cold page-load
-          # burst and one slot is pinned by the MessageBus long-poll, so 4
-          # threads queue part of the burst behind the settle-wait that gates
-          # every visit/click. Eight threads serve the whole burst in one
-          # round; the prebuilt assets are served off the GVL so the extra
-          # threads add throughput without stealing Ruby time.
-          CAPYBARA_PUMA_MAX_THREADS: "8"
           # Tune jemalloc (LD_PRELOAD'd via /etc/ld.so.preload) for steady
           # RSpec-worker allocation pressure on this 16-core runner. Default
           # narenas = 4 * ncpus = 64 per process; cap at 2 since spec workers
