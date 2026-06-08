@@ -985,26 +985,6 @@ def apply_base_chrome_args(args = [])
     base_args << "--remote-debugging-address=" + CHROME_REMOTE_DEBUGGING_ADDRESS
   end
 
-  if ENV["CI"]
-    # The driver launches Chromium with `channel: :chromium` + `headless: true`,
-    # i.e. the new headless mode, which spins up a *separate GPU process running
-    # SwiftShader* (software GL) per browser for compositing — even though
-    # nothing in the headless render path actually needs it. On the 16-core CI
-    # runner the worker-count scaling curve already shows the box is right at
-    # CPU saturation at 12 workers (11->535s, 12->510s, 13->515s), so the 12
-    # SwiftShader GPU processes (plus their renderer<->GPU IPC and process
-    # scheduling) are pure contention competing with the 12 RSpec workers + 12
-    # browser renderers for the same cores. `--disable-gpu` drops the GPU
-    # process entirely and rasterises 2D content on the renderer's CPU path,
-    # which is identical output for Discourse's functional system specs (no
-    # WebGL; chart.js uses CPU-rasterised 2D canvas; getBoundingClientRect-based
-    # animation waits and computed-style assertions are unaffected). Freeing
-    # those cores should let the existing 12 workers spend less time blocked on
-    # an oversubscribed scheduler. Gated to CI so local headed debugging keeps
-    # hardware acceleration.
-    base_args << "--disable-gpu"
-  end
-
   resolver_rules = ["MAP test.localhost:80 127.0.0.1:#{Capybara.server_port}"]
   if ENV["CI"]
     # Bypass the OS resolver for localhost lookups inside the browser.
