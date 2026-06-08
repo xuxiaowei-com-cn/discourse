@@ -985,36 +985,6 @@ def apply_base_chrome_args(args = [])
     base_args << "--remote-debugging-address=" + CHROME_REMOTE_DEBUGGING_ADDRESS
   end
 
-  if ENV["CI"]
-    # Drop the per-instance GPU process on the Core System Tests runner.
-    #
-    # Playwright launches Chromium with `--enable-unsafe-swiftshader` in its
-    # default args (playwright-core chromiumSwitches + _innerDefaultArgs), so
-    # with no real GPU the headless browser spins up a *separate GPU process*
-    # that emulates a GPU in software via SwiftShader and rasterizes/composites
-    # every paint through that GL emulation. SwiftShader is CPU-heavy, and the
-    # step runs 12 of these browsers in parallel on a 16-core runner that is
-    # already CPU-saturated at the tuned worker count — i.e. ~12 software-GPU
-    # processes contending for the same cores that the renderers and the 12
-    # RSpec/Puma workers need.
-    #
-    # `--disable-gpu` removes the GPU process entirely and routes the (animation-
-    # disabled, non-WebGL) 2D content through Chromium's lighter in-renderer
-    # software compositor instead of the SwiftShader GL path. That reclaims
-    # contended CPU and removes ~12 processes' worth of scheduling/IPC jitter,
-    # which should shave the median and tighten the long tail (the runner's
-    # CPU-contention variance is what produces the slow samples). It changes no
-    # rendered output for the functional specs (the only pixel-comparing specs,
-    # `Theme screenshots`, are skipped unless TAKE_SCREENSHOTS=1).
-    #
-    # NOTE: iters 114 and 146 proposed this exact flag but both were recorded
-    # as "workflow run never appeared" (CI infra dropped the run), so it has
-    # never actually been measured — there is no real test-failure mode from a
-    # prior run to differ from. `--disable-gpu` + headless is standard CI
-    # practice. Gated on CI so local headed debugging keeps a real GPU.
-    base_args << "--disable-gpu"
-  end
-
   resolver_rules = ["MAP test.localhost:80 127.0.0.1:#{Capybara.server_port}"]
   if ENV["CI"]
     # Bypass the OS resolver for localhost lookups inside the browser.
