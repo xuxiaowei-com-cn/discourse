@@ -423,34 +423,6 @@ RSpec.configure do |config|
     Capybara.threadsafe = true
     Capybara.disable_animation = true
 
-    # In CI, widen Capybara's Puma test-server thread pool from its `0:4`
-    # default (capybara/registrations/servers.rb) to `0:8`.
-    #
-    # The capybara-playwright-driver disposes the whole browser context on
-    # every `reset!` between examples (`@browser.clear_browser_contexts;
-    # @browser = nil` in driver.rb), so the next example opens a *fresh*
-    # context with an empty HTTP cache. Each example's first navigation
-    # therefore re-fetches the full set of code-split Ember JS/CSS chunks plus
-    # the bootstrap/API calls from scratch. Chromium opens up to 6 concurrent
-    # HTTP/1.1 connections per host, and one of those slots stays pinned by the
-    # MessageBus long-poll (a Puma thread parked in a GVL-released wait), so a
-    # cold page-load burst queues 2+ asset requests behind the remaining 3
-    # serving threads. Every queued request stretches the
-    # `clientSettled`/`wait_for_ember_boot` settle-wait that gates each
-    # visit/click — the suite's dominant IPC-bound critical path. Eight threads
-    # cover the whole 6-connection burst (long-poll slot included) in one round.
-    #
-    # Safe: production Discourse already serves multi-threaded Puma, and
-    # `use_transactional_fixtures` shares one AR connection across server
-    # threads (serialized by its own lock), so the extra threads only
-    # parallelize the cacheless static-asset / Redis / MessageBus work that
-    # never touches that connection — no new DB concurrency beyond what 4
-    # threads already allowed. Override via CAPYBARA_PUMA_MAX_THREADS.
-    if ENV["CI"]
-      Capybara.server = :puma,
-                        { Threads: "0:#{ENV["CAPYBARA_PUMA_MAX_THREADS"].presence || "8"}" }
-    end
-
     # Click offsets is calculated from top left of element
     Capybara.w3c_click_offset = false
 
