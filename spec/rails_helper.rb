@@ -985,47 +985,6 @@ def apply_base_chrome_args(args = [])
     base_args << "--remote-debugging-address=" + CHROME_REMOTE_DEBUGGING_ADDRESS
   end
 
-  if ENV["CI"]
-    # The Core System Tests step launches 12 Chromium instances in parallel on
-    # a CPU-saturated 16-core runner. Two distinct sources of overhead inflate
-    # the per-action `clientSettled` settle-wait that gates every Capybara
-    # click/set/hover/visit across thousands of navigations:
-    #
-    # 1. Foreground scheduling. Only one OS window holds focus at a time, so
-    #    Chrome's heuristics treat the other ~11 instances as
-    #    backgrounded/occluded and throttle them — `setTimeout`/`setInterval`
-    #    clamped toward 1 Hz, the renderer dropped into a low-priority CPU
-    #    group, paint paused. Discourse's client leans on timers and the Ember
-    #    runloop precisely during the settle the wait blocks on. Which worker
-    #    is unfocused shifts non-deterministically with runner load, so the
-    #    throttle penalty lands on a different (slowest) worker each run and
-    #    inflates the wall-clock by a variable amount — the long-tail variance
-    #    we see (e.g. a 534s sample against a ~510s median). The first three
-    #    flags pin every renderer to foreground scheduling regardless of
-    #    focus/occlusion.
-    #
-    # 2. Continuous background work. Each Chromium otherwise runs background
-    #    networking (component/safe-browsing/field-trial/GCM/domain-reliability
-    #    fetches) plus the Translate ranker, OptimizationHints, and MediaRouter
-    #    (which does periodic mDNS Cast discovery). This burns CPU and network
-    #    on all 12 instances independent of page visibility — pure waste on a
-    #    runner where no spec uses any of it. The last two flags strip it.
-    #
-    # All of these only change scheduling/priority and disable subsystems no
-    # spec exercises; none change page behaviour or rendered output (Puppeteer
-    # and Playwright ship the same scheduling trio in their default launch
-    # args). Gated on CI so local single-browser dev runs are untouched.
-    base_args.concat(
-      %w[
-        --disable-background-timer-throttling
-        --disable-backgrounding-occluded-windows
-        --disable-renderer-backgrounding
-        --disable-background-networking
-        --disable-features=Translate,OptimizationHints,MediaRouter
-      ],
-    )
-  end
-
   resolver_rules = ["MAP test.localhost:80 127.0.0.1:#{Capybara.server_port}"]
   if ENV["CI"]
     # Bypass the OS resolver for localhost lookups inside the browser.
