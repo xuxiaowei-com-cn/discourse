@@ -711,8 +711,34 @@ RSpec.configure do |config|
       # To work around this problem, we are going to preload all the model schemas before running any system tests so that
       # the lock in ActiveRecord::ModelSchema is not acquired at runtime. This is a temporary workaround while we report
       # the issue to the Rails.
-      ActiveRecord::Base.connection.data_sources.map do |table|
-        ActiveRecord::Base.connection.schema_cache.add(table)
+      #
+      # `schema_cache.add(table)` introspects four things per table: primary
+      # keys, columns, columns_hash AND indexes (see
+      # ActiveRecord::ConnectionAdapters::SchemaCache#add in Rails 8). The
+      # deadlock above is entirely in the *column* path:
+      # ActiveRecord::ModelSchema#load_schema! reads only
+      # `schema_cache.columns_hash(table_name)` (then precomputes default
+      # attributes from it) and never touches indexes. Index metadata loads
+      # through a separate `schema_cache.indexes` path that never participates
+      # in the AbstractAdapter/ModelSchema deadlock, and system specs almost
+      # never read it.
+      #
+      # Yet `indexes` is by far the heaviest per-table introspection query — a
+      # multi-join over pg_index/pg_class/pg_attribute — and with ~12 workers
+      # all reaching their first system spec inside the same post-boot window
+      # the ~one-per-table index queries pile into a single synchronized
+      # pg_catalog contention spike that blocks every worker's first example on
+      # the measured step's critical path (and widens the slow-sample tail
+      # under runner load). Preload only columns_hash (which loads and caches
+      # both columns and columns_hash) and primary keys — exactly the subset
+      # `add` does minus `indexes` — so the deadlock stays defused while the
+      # index introspection happens lazily, single-threaded, only if a spec
+      # ever needs it.
+      connection = ActiveRecord::Base.connection
+      schema_cache = connection.schema_cache
+      connection.data_sources.each do |table|
+        schema_cache.columns_hash(table)
+        schema_cache.primary_keys(table)
       end
 
       system_tests_initialized = true
