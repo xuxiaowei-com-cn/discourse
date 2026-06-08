@@ -711,8 +711,21 @@ RSpec.configure do |config|
       # To work around this problem, we are going to preload all the model schemas before running any system tests so that
       # the lock in ActiveRecord::ModelSchema is not acquired at runtime. This is a temporary workaround while we report
       # the issue to the Rails.
-      ActiveRecord::Base.connection.data_sources.map do |table|
-        ActiveRecord::Base.connection.schema_cache.add(table)
+      #
+      # `schema_cache.add(table)` would additionally fire `connection.indexes`
+      # — a heavy `pg_index`/`pg_class`/`pg_attribute` multi-join — for every
+      # one of the ~600 tables. The ModelSchema deadlock this preload guards
+      # against is only about column/primary-key metadata (`load_schema!`), so
+      # we load just those and let index metadata lazy-load if a spec ever asks
+      # for it. Dropping the index introspection removes ~600 multi-join
+      # pg_catalog queries per worker from the synchronized first-system-spec
+      # boot window, where ~12 workers reach their first spec and hammer one
+      # Postgres at the same time on a CPU-saturated runner — a contention
+      # spike that is both a median cost and a slow-sample-tail source.
+      connection = ActiveRecord::Base.connection
+      connection.data_sources.each do |table|
+        connection.schema_cache.columns_hash(table) # loads + caches columns and columns_hash
+        connection.schema_cache.primary_keys(table)
       end
 
       system_tests_initialized = true
