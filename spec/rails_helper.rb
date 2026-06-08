@@ -556,49 +556,6 @@ RSpec.configure do |config|
       private
 
       def execute_async_client_settled_script(session)
-        # `window.clientSettled` is awaited after every patched
-        # click/set/hover/send_keys and every visit/refresh/go_back — the
-        # hottest cross-process path in the IPC-bound system suite. The
-        # original implementation resolves it through Capybara's
-        # `evaluate_async_script`, which the capybara-playwright driver
-        # services via `evaluate_handle` + `wrap_node`. For a primitive
-        # return value `wrap_node` makes TWO extra browser round-trips (a
-        # `typeof`/`Array.isArray` type-probe, then a `json_value` read) on
-        # top of the `evaluate_handle` hop — three Ruby->Node->CDP->browser
-        # round-trips to resolve a value that is only ever `null` (settled)
-        # or an error-message string (timeout).
-        #
-        # Playwright's `Frame#evaluate` natively awaits a returned Promise and
-        # serializes the resolved value *by value* in a SINGLE round-trip.
-        # Run `clientSettled` through a by-value `evaluate` on the very same
-        # `capybara_current_frame` the handle path targets, so `within_frame`
-        # semantics are byte-for-byte identical. The return contract is
-        # unchanged: `null` on settle (or when absent), the error-message
-        # string on timeout, which we re-raise exactly as before. On any
-        # transient Playwright anomaly (e.g. the action navigated and
-        # destroyed the execution context mid-evaluate) fall back to the
-        # proven three-round-trip path, so this can only speed up or no-op —
-        # never turn the suite red.
-        result =
-          session.driver.with_playwright_page do |page|
-            page.capybara_current_frame.evaluate(<<~JS)
-              async () => {
-                if (!window.clientSettled) {
-                  return null;
-                }
-
-                try {
-                  await window.clientSettled(#{Capybara.default_max_wait_time * 1000});
-                  return null;
-                } catch (error) {
-                  return (error && error.message) ? error.message : String(error);
-                }
-              }
-            JS
-          end
-
-        raise result if result.is_a? String
-      rescue ::Playwright::Error
         result = session.evaluate_async_script(<<~JS)
             const done = arguments[0];
 
