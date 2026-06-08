@@ -556,6 +556,57 @@ RSpec.configure do |config|
       private
 
       def execute_async_client_settled_script(session)
+        # Resolve `window.clientSettled` through a single by-value
+        # `Frame#evaluate` round-trip instead of `evaluate_async_script`, which
+        # costs three: `evaluate_handle` runs the script and returns a JSHandle,
+        # then `wrap_node` runs a `typeof`/`Array.isArray` probe on that handle,
+        # then `json_value` reads the result back (see capybara-playwright-
+        # driver's `Browser#evaluate_async_script` / `#wrap_node`). Playwright's
+        # `evaluate` awaits a returned promise and serialises the resolved value
+        # by value in ONE cross-process hop. This settle script only ever
+        # resolves to `undefined` (settled) or an error string (timeout) —
+        # never a DOM node or array-of-objects — so the handle-wrapping the
+        # upstream path performs is pure overhead here.
+        #
+        # `wait_for_client_settled` fires after every patched click / keypress /
+        # hover / select and after every navigation, so it is the single hottest
+        # browser round-trip in the system suite. On the IPC-bound CI runner
+        # (12 workers + 12 Chromiums contending for 16 cores, where each
+        # cross-process hop is dilated by scheduling latency) cutting two
+        # round-trips off every settle wait removes a large slice of the
+        # per-action latency that gates the whole suite's critical path.
+        #
+        # This is scoped to the settle wait ONLY — MessageBus catch-up and the
+        # CDP clipboard reads keep using the proven `evaluate_async_script`
+        # handle path, since those resolve richer values that `wrap_node`
+        # handles specially. On ANY error (e.g. a destroyed execution context
+        # mid-navigation) we fall back to that same proven path, so this can
+        # only speed up or no-op — never change behaviour.
+        result =
+          begin
+            @driver.with_playwright_page do |pw_page|
+              pw_page.capybara_current_frame.evaluate(<<~JS)
+                async () => {
+                  if (!window.clientSettled) {
+                    return null;
+                  }
+                  try {
+                    await window.clientSettled(#{Capybara.default_max_wait_time * 1000});
+                    return null;
+                  } catch (error) {
+                    return error.message;
+                  }
+                }
+              JS
+            end
+          rescue StandardError
+            return execute_async_client_settled_script_via_handle(session)
+          end
+
+        raise result if result.is_a?(String)
+      end
+
+      def execute_async_client_settled_script_via_handle(session)
         result = session.evaluate_async_script(<<~JS)
             const done = arguments[0];
 
