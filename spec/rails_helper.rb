@@ -556,6 +556,52 @@ RSpec.configure do |config|
       private
 
       def execute_async_client_settled_script(session)
+        # `evaluate_async_script` resolves its result through the
+        # capybara-playwright driver's `evaluate_handle` + `wrap_node`. For a
+        # primitive return value `wrap_node` makes TWO *extra* browser
+        # round-trips (a `typeof`/`Array.isArray` type probe, then a
+        # `json_value` read) on top of the `evaluate_handle` round-trip — three
+        # Ruby->Node->CDP->browser hops to resolve what is only ever `null`
+        # (settled) or an error-message string (timeout). This settle-wait
+        # fires after *every* patched click/set/send_keys/hover and every
+        # visit/refresh/go_back/go_forward, so it is the hottest cross-process
+        # path in the IPC-bound system suite and its round-trips dominate the
+        # active phase.
+        #
+        # Playwright's `Frame#evaluate` natively awaits a returned Promise and
+        # serializes the resolved value *by value* in a SINGLE round-trip, with
+        # no handle to type-probe or read back. Run `window.clientSettled`
+        # through a by-value `evaluate` on the very same `capybara_current_frame`
+        # the handle-based path targets, so frame / `within_frame` semantics are
+        # byte-for-byte identical. The return contract is unchanged: `null` on
+        # settle (or when `clientSettled` is absent), the timeout error-message
+        # string otherwise, which we re-raise exactly as before — a real settle
+        # timeout surfaces as a returned String, never a `Playwright::Error`, so
+        # it still raises. If the by-value evaluate itself raises a transient
+        # `Playwright::Error` (e.g. the action navigated and destroyed the
+        # execution context mid-evaluate), fall back to the proven
+        # three-round-trip `evaluate_async_script` path so this can only speed
+        # up or no-op, never turn the suite red.
+        result =
+          session.with_playwright_page do |page|
+            page.capybara_current_frame.evaluate(<<~JS)
+              async () => {
+                if (!window.clientSettled) {
+                  return null;
+                }
+
+                try {
+                  await window.clientSettled(#{Capybara.default_max_wait_time * 1000});
+                  return null;
+                } catch (error) {
+                  return error.message;
+                }
+              }
+            JS
+          end
+
+        raise result if result.is_a? String
+      rescue ::Playwright::Error
         result = session.evaluate_async_script(<<~JS)
             const done = arguments[0];
 
