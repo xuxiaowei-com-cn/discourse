@@ -985,31 +985,6 @@ def apply_base_chrome_args(args = [])
     base_args << "--remote-debugging-address=" + CHROME_REMOTE_DEBUGGING_ADDRESS
   end
 
-  if ENV["CI"]
-    # Under `--headless=new` a page that is not the OS-foreground window is
-    # treated as backgrounded/occluded, so Chromium throttles its timers and
-    # `requestAnimationFrame` (clamping `setTimeout` to ~1Hz and pausing rAF).
-    # The system suite's per-action settle wait (`window.clientSettled`,
-    # invoked after every click/set/hover/visit) blocks on the Ember run loop
-    # and pending-request drain, both of which are driven by exactly those
-    # timer/rAF callbacks. When 12 headless Chromium instances share a
-    # CPU-saturated 16-core runner the renderer is frequently classified as
-    # background, so each settle wait sits idle for whole throttle quanta
-    # before the clamped timer fires — wall-clock the runner cannot reclaim
-    # (the delay is a fixed time clamp, not CPU yielded to other workers) and
-    # a non-deterministic one (it depends on whether the heuristic flips
-    # mid-test), which widens the sample spread. Pin the renderer to
-    # foreground scheduling so the necessary settle work runs immediately
-    # instead of waiting on a throttled tick. These flags only change timer
-    # *scheduling*, never render output, so no functional spec is affected.
-    # This is the strict, render-safe subset of the never-measured iter-148
-    # (which also stripped `--disable-features` subsystems and could alter
-    # behaviour); here we touch scheduling only.
-    base_args << "--disable-background-timer-throttling"
-    base_args << "--disable-backgrounding-occluded-windows"
-    base_args << "--disable-renderer-backgrounding"
-  end
-
   resolver_rules = ["MAP test.localhost:80 127.0.0.1:#{Capybara.server_port}"]
   if ENV["CI"]
     # Bypass the OS resolver for localhost lookups inside the browser.
