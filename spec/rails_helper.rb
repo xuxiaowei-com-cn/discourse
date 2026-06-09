@@ -391,14 +391,7 @@ RSpec.configure do |config|
 
     DiscoursePluginRegistry.reset! if ENV["LOAD_PLUGINS"] != "1"
     Discourse.current_user_provider = TestCurrentUserProvider
-    # Eagerly loading every rake task here costs each parallel worker real
-    # boot-path time: all 57 `lib/tasks/*.rake` files plus every gem's rake
-    # tasks, which drags in CLI-only gems (tty-prompt + deps, rubyzip,
-    # colored2, seed_data) the app never otherwise requires. Suites that never
-    # invoke a Rake task can skip it; `invoke_rake_task` lazy-loads on demand
-    # as a safety net. Set by the Core System Tests CI step (no system spec
-    # invokes a Rake task); unset elsewhere so behaviour is unchanged.
-    Discourse::Application.load_tasks if ENV["TURBO_RSPEC_SKIP_TASK_LOADING"] != "1"
+    Discourse::Application.load_tasks
 
     SystemThemesManager.clear_system_theme_user_history!
     ThemeField.delete_all
