@@ -423,6 +423,35 @@ RSpec.configure do |config|
     Capybara.threadsafe = true
     Capybara.disable_animation = true
 
+    # Widen the in-process Capybara Puma test server's thread pool in CI.
+    #
+    # Capybara's default `:default` server runs Puma with `Threads: "0:4"`
+    # (see capybara/registrations/servers.rb). Every system example starts from
+    # a fresh browser context (Capybara resets the session between examples), so
+    # its first navigation hits a COLD HTTP cache and re-fetches the whole
+    # `EMBER_ENV=development` build — which ships as many separate, unminified
+    # JS/CSS files — plus the bootstrap HTML/JSON. Chrome opens up to 6
+    # concurrent HTTP/1.1 connections to localhost for that burst, but one is
+    # permanently held by the MessageBus long-poll, so with only 4 server
+    # threads at most ~3 of those asset requests are served at once and the rest
+    # queue behind them on the per-action `clientSettled` settle-wait that every
+    # navigation blocks on.
+    #
+    # Transactional-fixture system tests REQUIRE the in-process server to share
+    # the example's open DB connection (otherwise it could not see fixtures
+    # created in the still-uncommitted transaction), so every server thread uses
+    # that one pinned connection regardless of pool size — DB-bound requests
+    # serialize on it either way and the `pool: 2` cap never comes into play.
+    # The static asset requests, however, touch no DB connection, so widening
+    # the pool lets the whole cold-cache burst be served in a single round
+    # instead of two. This can only shrink (or no-op) the settle-wait; it adds
+    # no DB-connection pressure and changes no behaviour. Gated to CI so local
+    # single-process runs keep the upstream default.
+    if ENV["CI"]
+      Capybara.server = :puma,
+                        { Threads: "0:#{ENV["CAPYBARA_PUMA_MAX_THREADS"].presence || "8"}" }
+    end
+
     # Click offsets is calculated from top left of element
     Capybara.w3c_click_offset = false
 
