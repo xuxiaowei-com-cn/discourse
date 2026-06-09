@@ -711,8 +711,29 @@ RSpec.configure do |config|
       # To work around this problem, we are going to preload all the model schemas before running any system tests so that
       # the lock in ActiveRecord::ModelSchema is not acquired at runtime. This is a temporary workaround while we report
       # the issue to the Rails.
-      ActiveRecord::Base.connection.data_sources.map do |table|
-        ActiveRecord::Base.connection.schema_cache.add(table)
+      #
+      # `schema_cache.add(table)` introspects four things per table (see
+      # ActiveRecord 8.0 SchemaCache#add): `data_source_exists?`,
+      # `primary_keys`, `columns`/`columns_hash` AND `indexes`. The deadlock we
+      # are defusing is entirely in the column path — `ModelSchema#load_schema!`
+      # reads `schema_cache.columns_hash(table_name)` (and precomputes default
+      # attributes from it) and never touches index metadata. `indexes` is by
+      # far the heaviest per-table introspection (a multi-join over
+      # pg_index/pg_class/pg_attribute), and with all 12 parallel system-test
+      # workers reaching their first example inside the same post-boot window,
+      # the hundreds-of-tables × per-worker index queries pile into one
+      # synchronized pg_catalog contention spike that gates every worker's first
+      # example on the measured step's critical path and widens the slow-sample
+      # tail under runner load. Preload exactly the subset `add` does minus
+      # `indexes`, so the deadlock stays defused while any index metadata a spec
+      # actually needs is introspected lazily, off the synchronized boot window.
+      connection = ActiveRecord::Base.connection
+      schema_cache = connection.schema_cache
+      connection.data_sources.each do |table|
+        next unless schema_cache.data_source_exists?(table)
+        schema_cache.primary_keys(table)
+        schema_cache.columns(table)
+        schema_cache.columns_hash(table)
       end
 
       system_tests_initialized = true
