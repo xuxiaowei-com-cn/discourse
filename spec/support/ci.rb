@@ -20,6 +20,10 @@ RSpec.configure do |config|
 
     mutex = Mutex.new
     condition_variable = ConditionVariable.new
+    # Signalled by the watchdog thread once it has looped back around and is
+    # parked in `condition_variable.wait` again, so the example thread can
+    # block on this instead of busy-polling `is_waiting` (see the `ensure`).
+    ready_condition_variable = ConditionVariable.new
     test_running = false
     is_waiting = false
 
@@ -28,6 +32,7 @@ RSpec.configure do |config|
         loop do
           mutex.synchronize do
             is_waiting = true
+            ready_condition_variable.signal
             condition_variable.wait(mutex)
             is_waiting = false
           end
@@ -69,7 +74,14 @@ RSpec.configure do |config|
       ensure
         mutex.synchronize { test_running = false }
         backtrace_logger.wakeup
-        sleep 0.01 while !mutex.synchronize { is_waiting }
+        # Wait until the watchdog has re-parked in `condition_variable.wait`
+        # before the next example signals it, so no signal is lost. Block on
+        # `ready_condition_variable` instead of a `sleep 0.01` busy-poll: the
+        # poll paid a ~10ms scheduler quantum (and re-checked, burning CPU) on
+        # every one of the ~170 examples each of the 12 parallel workers runs,
+        # right on the per-example critical path — and over-slept further under
+        # the oversubscribed 16-core/12-worker scheduler, widening the tail.
+        mutex.synchronize { ready_condition_variable.wait(mutex) until is_waiting }
       end
     end
 
