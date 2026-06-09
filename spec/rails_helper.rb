@@ -423,38 +423,6 @@ RSpec.configure do |config|
     Capybara.threadsafe = true
     Capybara.disable_animation = true
 
-    # Widen AND pre-warm the in-process Capybara Puma test-server thread pool in
-    # CI. Capybara's default `:default` server runs Puma with `Threads: "0:4"`
-    # (capybara/registrations/servers.rb).
-    #
-    # Every system example resets to a fresh browser context, so its first
-    # navigation hits a COLD HTTP cache and re-fetches the entire
-    # `EMBER_ENV=development` build — which ships as many separate, unminified
-    # JS/CSS files — plus the bootstrap HTML/JSON. Chrome opens up to 6
-    # concurrent HTTP/1.1 connections to localhost for that burst, but one is
-    # permanently parked on the MessageBus long-poll, leaving ~3 of the 4 server
-    # threads to serve it. So Chrome's ~5 asset connections are drained in two
-    # rounds instead of one, and the extra round lands on the per-action
-    # `clientSettled` settle-wait that every navigation blocks on. A pool of 8
-    # (1 long-poll + up to 6 Chrome connections + headroom for the bootstrap
-    # HTML/JSON) drains the burst in a single round.
-    #
-    # The min is set equal to the max so the threads are spawned at server boot
-    # rather than on demand: that keeps each worker's very first navigation —
-    # the example that pays the largest cold-cache burst — from serializing
-    # behind Puma's lazy thread creation. (iter-169/177 used "0:8", a cold pool.)
-    #
-    # Transactional-fixture system tests REQUIRE the in-process server to share
-    # the example's open DB connection (otherwise it could not see fixtures
-    # created in the still-uncommitted transaction), so every server thread uses
-    # that one pinned connection regardless of pool size — DB-bound requests
-    # serialize on its lock either way, exactly as they already do across the 3
-    # free threads today. Only the DB-free static-asset requests gain
-    # parallelism. This can only shrink (or no-op) the settle-wait; it introduces
-    # no new concurrency pattern over the current 4-thread server. Gated to CI so
-    # local single-process runs keep the upstream default.
-    Capybara.server = :puma, { Threads: "8:8" } if ENV["CI"]
-
     # Click offsets is calculated from top left of element
     Capybara.w3c_click_offset = false
 
