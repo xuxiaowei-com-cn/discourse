@@ -280,6 +280,13 @@ module Helpers
 
   # Invokes a Rake task in a way that is safe for the test environment
   def invoke_rake_task(task_name, *args)
+    # `before(:suite)` skips the eager `load_tasks` for suites that set
+    # `TURBO_RSPEC_SKIP_TASK_LOADING=1` (e.g. the Core System Tests step), so
+    # load the task definitions lazily here the first time one is actually
+    # invoked. No-op once tasks are already loaded.
+    unless defined?(Rake::Task) && Rake::Task.task_defined?(task_name)
+      Discourse::Application.load_tasks
+    end
     Rake::Task[task_name].invoke(*args)
   ensure
     Rake::Task[task_name].reenable
