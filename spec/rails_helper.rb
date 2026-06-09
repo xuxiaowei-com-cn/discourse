@@ -391,17 +391,7 @@ RSpec.configure do |config|
 
     DiscoursePluginRegistry.reset! if ENV["LOAD_PLUGINS"] != "1"
     Discourse.current_user_provider = TestCurrentUserProvider
-    # Eagerly loading every Rake task here is pure boot-path overhead for suites
-    # that never invoke one. `Rails.application.load_tasks` loads all 57
-    # `lib/tasks/*.rake` files plus every gem's rake tasks via railties, and the
-    # app's `.rake` files carry top-level `require`s (seed_data, compression,
-    # file_store, db_helper, ...) the running app never otherwise loads. The
-    # Core System Tests CI step runs this in all 12 parallel workers during the
-    # synchronized boot spike, yet zero `spec/system` specs invoke a Rake task.
-    # Skip it when `TURBO_RSPEC_SKIP_TASK_LOADING=1` (set only by that step);
-    # `invoke_rake_task` lazy-loads on demand as a safety net so nothing breaks.
-    # Behaviour is byte-for-byte unchanged everywhere the env var is unset.
-    Discourse::Application.load_tasks if ENV["TURBO_RSPEC_SKIP_TASK_LOADING"] != "1"
+    Discourse::Application.load_tasks
 
     SystemThemesManager.clear_system_theme_user_history!
     ThemeField.delete_all
