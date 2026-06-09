@@ -423,6 +423,34 @@ RSpec.configure do |config|
     Capybara.threadsafe = true
     Capybara.disable_animation = true
 
+    # In CI, widen the in-process Capybara/Puma test server thread pool from
+    # capybara's `register_server :puma` default of `Threads: "0:4"` to "0:8".
+    #
+    # Each system example drives the browser, and every cold-context
+    # navigation fans out into a burst of concurrent requests against this
+    # one in-process server: the EMBER_ENV=development build ships the app as
+    # many separate entrypoint/route/plugin script chunks (see
+    # `EmberCli.script_chunks`), and Chrome opens up to 6 concurrent HTTP/1.1
+    # connections per host to fetch them, on top of the `/pageview` piggyback
+    # and `/srv/pv` beacon POSTs the pageview tracker fires. MessageBus's
+    # long-poll permanently parks one server thread for the lifetime of the
+    # page, so the default 0:4 pool leaves only ~3 threads to serve a burst of
+    # up to 6 — the surplus queues, and the `clientSettled` settle-wait that
+    # every navigation blocks on cannot finish until the queued asset/Ajax
+    # requests drain. Static asset serving (config.public_file_server.enabled
+    # is true in test) is IO-bound and releases the GVL while reading the file
+    # and writing the socket, so 8 threads genuinely raise serving concurrency
+    # rather than just contending on the GVL. 8 covers Chrome's 6-wide burst
+    # plus the parked long-poll thread with headroom; going higher buys
+    # nothing because Chrome caps concurrent connections at 6.
+    #
+    # This also keeps the PageviewController beacon/piggyback POSTs from
+    # queueing behind the asset burst under 12-worker load — the stall that
+    # makes request_tracker_spec's two BPV `capture_log_entries` examples time
+    # out in the parallel phase and drag the ~50s serial flaky-retry onto the
+    # step's variance tail.
+    Capybara.server = :puma, { Threads: "0:8" } if ENV["CI"]
+
     # Click offsets is calculated from top left of element
     Capybara.w3c_click_offset = false
 
