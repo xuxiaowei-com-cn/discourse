@@ -433,27 +433,6 @@ RSpec.configure do |config|
         (ENV["CAPYBARA_SERVER_PORT"].presence || "31_337").to_i + ENV["TEST_ENV_NUMBER"].to_i
     end
 
-    # Widen the in-process Capybara Puma test server's thread pool in CI.
-    # Capybara's default server runs Puma with `Threads: "0:4"`
-    # (capybara/registrations/servers.rb). Every system example's first full-page
-    # load fires a burst of `EMBER_ENV=development` unbundled JS/CSS asset
-    # requests plus the page's XHRs — and on the home page `pageview.js` sends a
-    # `/pageview` piggyback and a `/srv/pv` beacon POST on DOMContentLoaded. One
-    # of the four threads is permanently parked on the MessageBus long-poll, so
-    # only ~3 serve that burst. On the CPU-saturated 12-worker runner the BPV
-    # POSTs queue behind the asset requests and can miss the 20s
-    # `capture_log_entries` window, which fails the two `request_tracker_spec`
-    # BPV examples in the parallel phase on essentially every build and drags a
-    # ~50s serial `bundle exec rspec` flaky-retry onto the step's critical path.
-    # A wider pool drains the burst in one round. The server shares the test's
-    # single transactional DB connection, so DB work still serializes on that
-    # connection's mutex regardless of thread count (no `pool: 2` exhaustion) —
-    # the extra threads only parallelize the static-asset serving. Gated behind
-    # the env var so local-dev runs keep Capybara's default 0:4 server.
-    if (capybara_puma_max_threads = ENV["CAPYBARA_PUMA_MAX_THREADS"].presence)
-      Capybara.server = :puma, { Threads: "0:#{capybara_puma_max_threads}" }
-    end
-
     module IgnoreServerCapturedErrors
       def raise_server_error!
         super
