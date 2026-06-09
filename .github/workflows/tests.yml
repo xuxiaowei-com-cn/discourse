@@ -316,6 +316,21 @@ jobs:
           # serial-prefix on the step's critical path shrinks by the
           # parent's `Discourse::Application.initialize!` time.
           TURBO_RSPEC_SKIP_MIGRATIONS_CHECK: "1"
+          # The `before(:suite)` hook calls `Discourse::Application.load_tasks`
+          # in every one of the 12 system-test workers during the synchronized
+          # boot spike. That force-loads all 57 `lib/tasks/*.rake` files plus
+          # every gem's rake tasks via railties, dragging in CLI-only gems
+          # (tty-prompt + its tty-*/pastel/necromancer tree, rubyzip, colored2,
+          # seed_data) that normal app boot never requires. No `spec/system`
+          # spec invokes a Rake task (verified: zero `Rake::Task` /
+          # `invoke_rake_task` references under spec/system), and
+          # `invoke_rake_task` now lazy-loads tasks on demand as a safety net,
+          # so skip the eager load here and reclaim that per-worker boot-path
+          # time. `bootsnap` prewarm/persist (iter-147/153) were both rejected,
+          # confirming the boot cost is in *executing* boot code not compiling
+          # it — so executing less boot code is the lever. Other jobs leave
+          # this unset, preserving their behaviour.
+          TURBO_RSPEC_SKIP_TASK_LOADING: "1"
         run: RAILS_ENABLE_TEST_LOG=1 RAILS_TEST_LOG_LEVEL=error bin/turbo_rspec --use-runtime-info --format documentation spec/system
 
       - name: Core Plugins System Tests
