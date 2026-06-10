@@ -12,6 +12,87 @@ RSpec.describe RemoteTheme do
       .returns([1024, 768])
   end
 
+  describe "icon_set import" do
+    let(:icon_map) { { "bell" => "ph-{weight}-bell", "heart" => "ph-fill-heart" } }
+    let(:repos) { [] }
+
+    after { repos.each { |repo| `rm -fr #{repo}` } }
+
+    around(:each) { |group| MockGitImporter.with_mock { group.run } }
+
+    def import!(icon_set:, extra_files: {})
+      about = { name: "icon set theme", icon_set: icon_set }.to_json
+      repos << (repo = setup_git_repo({ "about.json" => about }.merge(extra_files)))
+      RemoteTheme.import_theme(MockGitImporter.register("https://example.com/icon_set.git", repo))
+    end
+
+    def stored(theme)
+      field = theme.theme_fields.find_by(name: SvgSprite::ICON_SET_FIELD_NAME)
+      field && JSON.parse(field.value)
+    end
+
+    it "imports an inline map" do
+      theme = import!(icon_set: { "map" => icon_map })
+      expect(stored(theme)).to eq("map" => icon_map)
+    end
+
+    it "reads the map from a referenced file" do
+      theme =
+        import!(
+          icon_set: {
+            "map" => "assets/icon-map.json",
+          },
+          extra_files: {
+            "assets/icon-map.json" => icon_map.to_json,
+          },
+        )
+      expect(stored(theme)["map"]).to eq(icon_map)
+    end
+
+    it "raises when the referenced map file is missing" do
+      expect { import!(icon_set: { "map" => "assets/missing.json" }) }.to raise_error(
+        RemoteTheme::ImportError,
+        /was not found/,
+      )
+    end
+
+    it "raises when the map is empty" do
+      expect { import!(icon_set: { "map" => {} }) }.to raise_error(
+        RemoteTheme::ImportError,
+        /invalid/,
+      )
+    end
+
+    it "raises when icon_set is not an object" do
+      expect { import!(icon_set: [1, 2]) }.to raise_error(RemoteTheme::ImportError, /invalid/)
+    end
+
+    it "raises when a map value is not a string" do
+      expect { import!(icon_set: { "map" => { "bell" => 5 } }) }.to raise_error(
+        RemoteTheme::ImportError,
+        /invalid/,
+      )
+    end
+
+    it "updates the field on re-import and destroys it when icon_set is removed" do
+      theme = import!(icon_set: { "map" => icon_map })
+
+      add_to_git_repo(
+        repos.last,
+        "about.json" => { name: "icon set theme", icon_set: { map: { gear: "ph-gear" } } }.to_json,
+      )
+      theme.remote_theme.update_from_remote
+      theme.reload
+      expect(theme.theme_fields.where(name: SvgSprite::ICON_SET_FIELD_NAME).count).to eq(1)
+      expect(stored(theme)["map"]).to eq("gear" => "ph-gear")
+
+      add_to_git_repo(repos.last, "about.json" => { name: "icon set theme" }.to_json)
+      theme.remote_theme.update_from_remote
+      theme.reload
+      expect(stored(theme)).to be_nil
+    end
+  end
+
   describe "#import_theme" do
     def about_json(
       love_color: "FAFAFA",
