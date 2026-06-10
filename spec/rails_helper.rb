@@ -757,7 +757,20 @@ RSpec.configure do |config|
       acceptDownloads: true,
       downloadsPath: Downloads::FOLDER,
       slowMo: ENV["PLAYWRIGHT_SLOW_MO_MS"].to_i, # https://playwright.dev/docs/api/class-browsertype#browser-type-launch-option-slow-mo
-      playwright_cli_executable_path: "./node_modules/.bin/playwright",
+      # `Capybara.disable_animation = true` (set above) means elements never
+      # tween, so Playwright's per-pointer-action two-animation-frame "stable"
+      # wait is pure dead weight (~31ms per click/hover at headless 60fps).
+      # The wrapper preloads spec/support/playwright_skip_stable_wait.cjs to
+      # drop just that wait; set PLAYWRIGHT_STABLE_WAIT=1 to restore stock
+      # behavior.
+      playwright_cli_executable_path:
+        (
+          if ENV["PLAYWRIGHT_STABLE_WAIT"] == "1"
+            "./node_modules/.bin/playwright"
+          else
+            "./spec/support/playwright_cli_no_stable_wait"
+          end
+        ),
       logger: Logger.new(IO::NULL),
       # NOTE: timezoneId is NOT set here because the driver is cached and reused,
       # so only the first test's timezone would be applied. Instead, we use CDP
