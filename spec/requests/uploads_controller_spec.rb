@@ -404,8 +404,9 @@ RSpec.describe UploadsController do
       expect(response.status).to eq(200)
 
       expect(response.headers["Content-Disposition"]).to eq(
-        %Q|attachment; filename="#{upload.original_filename}"; filename*=UTF-8''#{upload.original_filename}|,
+        %Q|inline; filename="#{upload.original_filename}"; filename*=UTF-8''#{upload.original_filename}|,
       )
+      expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
     end
 
     it "returns 200 when js file" do
@@ -422,7 +423,7 @@ RSpec.describe UploadsController do
       get "/uploads/#{site}/#{upload.sha1}.json"
       expect(response.status).to eq(200)
       expect(response.headers["Content-Disposition"]).to eq(
-        %Q|attachment; filename="#{upload.original_filename}"; filename*=UTF-8''#{upload.original_filename}|,
+        %Q|inline; filename="#{upload.original_filename}"; filename*=UTF-8''#{upload.original_filename}|,
       )
     end
 
@@ -435,6 +436,7 @@ RSpec.describe UploadsController do
       expect(response.headers["Content-Disposition"]).to eq(
         %Q|attachment; filename="#{upload.original_filename}"; filename*=UTF-8''#{upload.original_filename}|,
       )
+      expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
     end
 
     context "when user is anonymous" do
@@ -452,12 +454,12 @@ RSpec.describe UploadsController do
   describe "#show_short" do
     it "inlines only supported image files" do
       upload = upload_file("smallest.png")
-      get upload.short_path, params: { inline: true }
+      get upload.short_path
       expect(response.header["Content-Type"]).to eq("image/png")
       expect(response.header["Content-Disposition"]).to include("inline;")
 
       upload.update!(original_filename: "test.xml")
-      get upload.short_path, params: { inline: true }
+      get upload.short_path
       expect(response.header["Content-Type"]).to eq("application/xml")
       expect(response.header["Content-Disposition"]).to include("attachment;")
     end
@@ -467,16 +469,6 @@ RSpec.describe UploadsController do
 
       it "returns the right response" do
         get image_upload.short_path
-
-        expect(response.status).to eq(200)
-
-        expect(response.headers["Content-Disposition"]).to include(
-          "attachment; filename=\"#{image_upload.original_filename}\"",
-        )
-      end
-
-      it "returns the right response when `inline` param is given" do
-        get "#{image_upload.short_path}?inline=1"
 
         expect(response.status).to eq(200)
 
@@ -505,30 +497,45 @@ RSpec.describe UploadsController do
         expect(response.status).to eq(200)
       end
 
-      it "includes CSP sandbox header for all uploads" do
+      it "serves inline-safe images inline with a nosniff header and no sandbox CSP" do
         get image_upload.short_path
 
         expect(response.status).to eq(200)
-        expect(response.headers["Content-Security-Policy"]).to eq("sandbox;")
-      end
-
-      it "serves PNG images inline with CSP header when inline param is given" do
-        png_upload = upload_file("smallest.png")
-        get "#{png_upload.short_path}?inline=1"
-
-        expect(response.status).to eq(200)
         expect(response.headers["Content-Disposition"]).to include("inline")
-        expect(response.headers["Content-Security-Policy"]).to eq("sandbox;")
+        expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
+        expect(response.headers["Content-Security-Policy"]).to be_nil
       end
 
-      it "serves PDFs inline with CSP header when inline param is given" do
+      it "serves PDFs inline with a nosniff header and no sandbox CSP" do
         SiteSetting.authorized_extensions = "pdf|png"
         pdf_upload = upload_file("smallest.png")
         pdf_upload.update!(original_filename: "document.pdf", extension: "pdf")
-        get "#{pdf_upload.short_path}?inline=1"
+        get pdf_upload.short_path
 
         expect(response.status).to eq(200)
         expect(response.headers["Content-Disposition"]).to include("inline")
+        expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
+        expect(response.headers["Content-Security-Policy"]).to be_nil
+      end
+
+      it "serves audio and video inline with a nosniff header and no sandbox CSP" do
+        SiteSetting.authorized_extensions = "mp4|png"
+        video_upload = upload_file("smallest.png")
+        video_upload.update!(original_filename: "clip.mp4", extension: "mp4")
+        get video_upload.short_path
+
+        expect(response.status).to eq(200)
+        expect(response.headers["Content-Disposition"]).to include("inline")
+        expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
+        expect(response.headers["Content-Security-Policy"]).to be_nil
+      end
+
+      it "forces an attachment download with nosniff and a sandbox CSP when the dl param is given" do
+        get "#{image_upload.short_path}?dl=1"
+
+        expect(response.status).to eq(200)
+        expect(response.headers["Content-Disposition"]).to include("attachment")
+        expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
         expect(response.headers["Content-Security-Policy"]).to eq("sandbox;")
       end
 
@@ -536,10 +543,11 @@ RSpec.describe UploadsController do
         SiteSetting.authorized_extensions = "html|png"
         html_upload = upload_file("smallest.png")
         html_upload.update!(original_filename: "page.html", extension: "html")
-        get "#{html_upload.short_path}?inline=1"
+        get html_upload.short_path
 
         expect(response.status).to eq(200)
         expect(response.headers["Content-Disposition"]).to include("attachment")
+        expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
         expect(response.headers["Content-Security-Policy"]).to eq("sandbox;")
       end
 
@@ -547,10 +555,11 @@ RSpec.describe UploadsController do
         SiteSetting.authorized_extensions = "xml|png"
         xml_upload = upload_file("smallest.png")
         xml_upload.update!(original_filename: "data.xml", extension: "xml")
-        get "#{xml_upload.short_path}?inline=1"
+        get xml_upload.short_path
 
         expect(response.status).to eq(200)
         expect(response.headers["Content-Disposition"]).to include("attachment")
+        expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
         expect(response.headers["Content-Security-Policy"]).to eq("sandbox;")
       end
 
@@ -558,10 +567,11 @@ RSpec.describe UploadsController do
         SiteSetting.authorized_extensions = "svg|png"
         svg_upload = upload_file("smallest.png")
         svg_upload.update!(original_filename: "image.svg", extension: "svg")
-        get "#{svg_upload.short_path}?inline=1"
+        get svg_upload.short_path
 
         expect(response.status).to eq(200)
         expect(response.headers["Content-Disposition"]).to include("attachment")
+        expect(response.headers["X-Content-Type-Options"]).to eq("nosniff")
         expect(response.headers["Content-Security-Policy"]).to eq("sandbox;")
       end
 

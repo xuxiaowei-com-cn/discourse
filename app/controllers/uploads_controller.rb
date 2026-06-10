@@ -373,13 +373,18 @@ class UploadsController < ApplicationController
       content_type: MiniMime.lookup_by_filename(upload.original_filename)&.content_type,
     }
 
-    if !FileHelper.is_inline_safe?(upload.original_filename)
+    # Prevent MIME sniffing so a misclassified file can't be rendered as HTML.
+    response.headers["X-Content-Type-Options"] = "nosniff"
+
+    if force_download? || !FileHelper.is_inline_safe?(upload.original_filename)
+      # Force unsafe types and `?dl=1` to download, sandboxed so they can't run.
       opts[:disposition] = "attachment"
-    elsif params[:inline]
+      response.headers["Content-Security-Policy"] = "sandbox;"
+    else
+      # Serve inline-safe files inline (matches S3). No `sandbox;` CSP here: a
+      # bare sandbox breaks PDFs embedded in an iframe (the pdf-preview pattern).
       opts[:disposition] = "inline"
     end
-
-    response.headers["Content-Security-Policy"] = "sandbox;"
 
     file_path = Discourse.store.path_for(upload)
     return render_404 unless file_path && File.exist?(file_path)
