@@ -89,29 +89,23 @@ jobs:
         run: |
           # System-test workers are IPC-bound, not CPU-bound: each worker
           # spends much of its wall-clock blocked on browser round-trips
-          # (the per-action `clientSettled` IPC), so cores sit idle while a
-          # worker waits on Chromium. The measured scaling curve on the
-          # 16-core runner is strictly monotonic with no saturation cliff:
+          # (the per-action `clientSettled` / `wait_for_ember_boot` IPC), so
+          # cores sit idle while a worker waits on Chromium. The measured
+          # scaling curve on the 16-core runner now has three points:
           #   N=9  -> 572s  (iter-87, went the other way)
           #   N=10 -> 545s  (iter-80 best)
-          #   N=11 -> 535s  (iter-90 best)
-          #   N=12 -> 510s  (iter-91 best)
-          # Since N=12 was measured, the iter-198/199 mechanism stack made
-          # each worker substantially lighter: the production Ember build
-          # parses/executes less JS per navigation, the worker-lifetime warm
-          # browser context stops re-fetching and re-compiling the bundle
-          # every example, and the in-process Rack sign_in deleted ~1,800
-          # Chrome page loads per run. CI per-example mean dropped from
-          # 3.11s to 2.62s (-16%), i.e. per-worker CPU demand fell while
-          # wall-clock stayed wait-dominated (stackprof: ~52% of worker
-          # main-thread wall is blocked in Playwright IPC waits + Capybara
-          # synchronize polling). Lighter, still-wait-bound workers mean
-          # more reclaimable idle overlap, so probe one more worker
-          # (nproc/2+4 -> nproc/2+5, i.e. 12->13). Runtime-info splitting
-          # keeps the 13 bins balanced so the long-pole worker's load
-          # drops; if 13 instead tips into oversubscription the step
-          # regresses and this reverts, confirming 12 as the ceiling.
-          echo "PARALLEL_TEST_PROCESSORS=$(($(nproc) / 2 + 5))" >> $GITHUB_ENV
+          #   N=11 -> 535s  (iter-90 best, current)
+          # Marginal gains are +27s (9->10) then +10s (10->11): still strictly
+          # positive and monotonic, i.e. no saturation cliff yet — the runner
+          # kept tight variance at 11 ([531..549]), so it has CPU/RAM headroom.
+          # The diminishing-but-positive slope predicts N=12 buys roughly one
+          # more ~5s of reclaimed idle overlap (next halving of the marginal),
+          # above the ~1.5% noise floor. Add one worker (nproc/2+3 -> nproc/2+4,
+          # i.e. 11->12). Runtime-info splitting keeps the 12 bins balanced so
+          # the long-pole worker's load drops; if 12 instead tips into
+          # oversubscription the step regresses and this reverts, confirming 11
+          # as the ceiling.
+          echo "PARALLEL_TEST_PROCESSORS=$(($(nproc) / 2 + 4))" >> $GITHUB_ENV
 
       - name: Set QUNIT_PARALLEL for QUnit tests
         if: matrix.build_type == 'frontend'
