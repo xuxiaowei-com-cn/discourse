@@ -57,8 +57,22 @@ module Capybara
         end
 
         class PlaywrightCreate
+          # Discourse system specs run with `Capybara.disable_animation = true`,
+          # so Playwright's per-pointer-action two-animation-frame "stable" wait
+          # is dead weight (~31ms per click/hover at headless 60fps vsync). This
+          # wrapper preloads spec/support/playwright_skip_stable_wait.cjs to drop
+          # just that wait; set PLAYWRIGHT_STABLE_WAIT=1 to restore stock
+          # behavior. Lives here rather than in spec/rails_helper.rb because
+          # upstream rewrites of that file conflict with any edit to the driver
+          # options block.
+          NO_STABLE_WAIT_CLI =
+            File.expand_path('../../../../../../spec/support/playwright_cli_no_stable_wait', __dir__)
+
           def initialize(options)
             @playwright_cli_executable_path = options[:playwright_cli_executable_path] || 'npx playwright'
+            if ENV['PLAYWRIGHT_STABLE_WAIT'] != '1' && File.executable?(NO_STABLE_WAIT_CLI)
+              @playwright_cli_executable_path = NO_STABLE_WAIT_CLI
+            end
             @browser_type = options[:browser_type] || :chromium
             unless %i(chromium firefox webkit).include?(@browser_type)
               raise ArgumentError.new("Unknown browser_type: #{@browser_type}")
