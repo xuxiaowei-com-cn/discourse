@@ -3,7 +3,6 @@
 require 'capybara'
 require 'playwright'
 
-require 'capybara/playwright/fast_finder'
 require 'capybara/playwright/browser'
 require 'capybara/playwright/browser_runner'
 require 'capybara/playwright/browser_options'
