@@ -184,16 +184,30 @@ module Capybara
 
       def find_xpath(query, **options)
         assert_page_alive {
-          @playwright_page.capybara_current_frame.query_selector_all("xpath=#{query}").map do |el|
-            Node.new(@driver, @internal_logger, @playwright_page, el)
+          selector, initial_cache = FastFinder.plan(options, xpath: query)
+          if selector
+            @playwright_page.capybara_current_frame.query_selector_all(selector).map do |el|
+              Node.new(@driver, @internal_logger, @playwright_page, el, initial_cache)
+            end
+          else
+            @playwright_page.capybara_current_frame.query_selector_all("xpath=#{query}").map do |el|
+              Node.new(@driver, @internal_logger, @playwright_page, el)
+            end
           end
         }
       end
 
       def find_css(query, **options)
         assert_page_alive {
-          @playwright_page.capybara_current_frame.query_selector_all(query).map do |el|
-            Node.new(@driver, @internal_logger, @playwright_page, el)
+          selector, initial_cache = FastFinder.plan(options, css: query)
+          if selector
+            @playwright_page.capybara_current_frame.query_selector_all(selector).map do |el|
+              Node.new(@driver, @internal_logger, @playwright_page, el, initial_cache)
+            end
+          else
+            @playwright_page.capybara_current_frame.query_selector_all(query).map do |el|
+              Node.new(@driver, @internal_logger, @playwright_page, el)
+            end
           end
         }
       end
