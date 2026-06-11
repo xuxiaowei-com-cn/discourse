@@ -93,6 +93,9 @@ module Capybara
         # @return [::Playwright::Browser]
         def start
           @playwright_execution = @runner.playwright_execution
+          # Selector engines must be registered before any browser context is
+          # created on this connection.
+          FastFinder.ensure_registered(@playwright_execution)
           @runner.playwright_browser
         end
 
