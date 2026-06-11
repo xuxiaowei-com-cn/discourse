@@ -220,8 +220,8 @@ module Capybara
     #   selenium:   https://github.com/teamcapybara/capybara/blob/master/lib/capybara/selenium/node.rb
     #   apparition: https://github.com/twalpole/apparition/blob/master/lib/capybara/apparition/node.rb
     class Node < ::Capybara::Driver::Node
-      def initialize(driver, internal_logger, page, element, initial_cache = {})
-        super(driver, element, initial_cache)
+      def initialize(driver, internal_logger, page, element)
+        super(driver, element)
         @internal_logger = internal_logger
         @page = page
         @element = element
@@ -231,28 +231,11 @@ module Capybara
         @element
       end
 
-      # Throws the same message Playwright's own actionability check throws for
-      # a detached element, so the rescue below maps it to StaleReferenceError.
-      STALENESS_GUARD_JS = <<~JAVASCRIPT
-        el => {
-          if (!el.isConnected) {
-            throw new Error('Element is not attached to the DOM');
-          }
-        }
-      JAVASCRIPT
-
-      private def assert_element_not_stale(probe: true, &block)
+      private def assert_element_not_stale(&block)
         # Playwright checks the staled state only when
         # actionable methods. (click, select_option, hover, ...)
         # Capybara expects stale checking also when getting inner text, and so on.
-        #
-        # A plain isConnected evaluation detects detachment with a cheaper IPC
-        # round trip than ElementHandle#enabled? (which runs Playwright's
-        # injected-script locator machinery). Callers whose own payload JS
-        # already starts with the staleness guard skip the probe entirely via
-        # probe: false, collapsing the staleness check and the read into a
-        # single round trip.
-        @element.evaluate(STALENESS_GUARD_JS) if probe
+        @element.enabled?
 
         block.call
       rescue ::Playwright::Error => err
@@ -293,39 +276,11 @@ module Capybara
       end
 
       def visible_text
-        assert_element_not_stale(probe: false) {
-          # One round trip: staleness guard, the visibility walk from
-          # #visible? (null when hidden), and the text extraction.
+        assert_element_not_stale {
+          return '' unless visible?
+
           text = @element.evaluate(<<~JAVASCRIPT)
             function(el){
-              if (!el.isConnected){
-                throw new Error('Element is not attached to the DOM');
-              }
-              // if an area element, check visibility of relevant image
-              var vis = el;
-              if (vis.tagName == 'AREA'){
-                const map_name = document.evaluate('./ancestor::map/@name', vis, null, XPathResult.STRING_TYPE, null).stringValue;
-                vis = document.querySelector(`img[usemap='#${map_name}']`);
-                if (!vis){
-                  return null;
-                }
-              }
-              var forced_visible = false;
-              while (vis) {
-                const style = window.getComputedStyle(vis);
-                if (style.visibility == 'visible')
-                  forced_visible = true;
-                if ((style.display == 'none') ||
-                    ((style.visibility == 'hidden') && !forced_visible) ||
-                    (parseFloat(style.opacity) == 0)) {
-                  return null;
-                }
-                var parent = vis.parentElement;
-                if (parent && (parent.tagName == 'DETAILS') && !parent.open && (vis.tagName != 'SUMMARY')) {
-                  return null;
-                }
-                vis = parent;
-              }
               if (el.nodeName == 'TEXTAREA'){
                 return el.textContent;
               } else if (el instanceof SVGElement) {
@@ -335,8 +290,6 @@ module Capybara
               }
             }
           JAVASCRIPT
-
-          return '' if text.nil?
           text.to_s.scrub.gsub(/\A[[:space:]&&[^\u00a0]]+/, '')
               .gsub(/[[:space:]&&[^\u00a0]]+\z/, '')
               .gsub(/\n+/, "\n")
@@ -345,23 +298,8 @@ module Capybara
       end
 
       def [](name)
-        assert_element_not_stale(probe: false) {
-          # One round trip for `property(name) || attribute(name)`: a falsy
-          # (in the Ruby sense) or object/function property falls back to the
-          # attribute, exactly like the two-step original.
-          @element.evaluate(<<~JAVASCRIPT, arg: name.to_s)
-            (el, name) => {
-              if (!el.isConnected) {
-                throw new Error('Element is not attached to the DOM');
-              }
-              const value = el[name];
-              if (value === false || value === null || value === undefined ||
-                  typeof value === 'object' || typeof value === 'function') {
-                return el.getAttribute(name);
-              }
-              return value;
-            }
-          JAVASCRIPT
+        assert_element_not_stale {
+          property(name) || attribute(name)
         }
       end
 
@@ -1073,13 +1011,10 @@ module Capybara
       end
 
       def visible?
-        assert_element_not_stale(probe: false) {
+        assert_element_not_stale {
           # if an area element, check visibility of relevant image
           @element.evaluate(<<~JAVASCRIPT)
           function(el) {
-            if (!el.isConnected){
-              throw new Error('Element is not attached to the DOM');
-            }
             if (el.tagName == 'AREA'){
               const map_name = document.evaluate('./ancestor::map/@name', el, null, XPathResult.STRING_TYPE, null).stringValue;
               el = document.querySelector(`img[usemap='#${map_name}']`);
@@ -1220,42 +1155,19 @@ module Capybara
       end
 
       def find_xpath(query, **options)
-        # ShadowRootNode scopes stay on the stock engine, which pierces open
-        # shadow roots; the fast engine resolves with native DOM queries. The
-        # engine performs the root staleness check in-page (probe: false).
-        selector, initial_cache =
-          instance_of?(Node) ? FastFinder.plan(options, xpath: query, scoped: true) : nil
-        if selector
-          assert_element_not_stale(probe: false) {
-            @element.query_selector_all(selector).map do |el|
-              Node.new(@driver, @internal_logger, @page, el, initial_cache)
-            end
-          }
-        else
-          assert_element_not_stale {
-            @element.query_selector_all("xpath=#{query}").map do |el|
-              Node.new(@driver, @internal_logger, @page, el)
-            end
-          }
-        end
+        assert_element_not_stale {
+          @element.query_selector_all("xpath=#{query}").map do |el|
+            Node.new(@driver, @internal_logger, @page, el)
+          end
+        }
       end
 
       def find_css(query, **options)
-        selector, initial_cache =
-          instance_of?(Node) ? FastFinder.plan(options, css: query, scoped: true) : nil
-        if selector
-          assert_element_not_stale(probe: false) {
-            @element.query_selector_all(selector).map do |el|
-              Node.new(@driver, @internal_logger, @page, el, initial_cache)
-            end
-          }
-        else
-          assert_element_not_stale {
-            @element.query_selector_all(query).map do |el|
-              Node.new(@driver, @internal_logger, @page, el)
-            end
-          }
-        end
+        assert_element_not_stale {
+          @element.query_selector_all(query).map do |el|
+            Node.new(@driver, @internal_logger, @page, el)
+          end
+        }
       end
     end
   end
